@@ -1,8 +1,25 @@
 # Microsoft Bopomofo: change built-in words
 
-Example: typing `ㄋㄚˇㄒㄧㄝ` should give 哪些, not 那些. No other IME installed.
+No other IME installed.
 
-> Verified on a copy of the lexicon only. The reboot swap and the typing result on Windows are **not confirmed yet**.
+| Change | Folder | Lexicon |
+|---|---|---|
+| `ㄋㄚˇㄒㄧㄝ` gives 哪些, not 那些 | [naxie](naxie/) | `IMTCL.IMD` |
+| Single `ㄐㄧㄠˋ` ranks 教 low | [jiao](jiao/) | `IMTCT.IMD` |
+| 什麼 instead of 甚麼 | [shenme](shenme/) | `IMTCL.IMD` |
+| 角色 instead of 腳色 | [jiaose](jiaose/) | `IMTCL.IMD` |
+| 一起 instead of 憶起 | [yiqi](yiqi/) | `IMTCL.IMD` |
+| 一樣 instead of 依樣 | [yiyang](yiyang/) | `IMTCL.IMD` |
+
+## Build and apply all together
+
+For a PC that already has the [哪些 patch](naxie/). Not tested on Windows.
+
+1. `python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>` fills `.tmp/` with every other change
+2. Copy `.tmp/` to Windows, in admin PowerShell run `.\apply_all.ps1`
+3. **Restart**, then run it again
+
+Restore: same steps with `-Restore`, back to the 哪些-only state. To add a word, add a folder with a `words.json`.
 
 ## How it works
 
@@ -21,20 +38,29 @@ Words are not stored as Big5 / UTF-16 strings, so searching the text does not fi
 * next: u32 x (n+1), first word ID of each group (minus 1)
 * next (`0xD0`): word data, a word of length L is L u16 char IDs (from `0x1900`)
 
-### One entry per reading
+## Files to copy for analysis
 
-* 80826 那些: next to 那怕 (哪怕), so ㄋㄚˇ (inferred)
-* 80832 那些: next to 那麼, so ㄋㄚˋ
-* 51323 哪些
+| From (Windows) | Into zip folder | Files |
+|---|---|---|
+| `C:\Windows\IME\IMETC\DICTS\` | `system\` | `*.IMD`: `IMTCL` word list, `IMTCPH` char table, `IMTCT` language model |
+| `%APPDATA%\Microsoft\IME\15.0\IMETC\` | `user\` | `TCEUDP.UPT` user phrases, `TCLRN.IMD` learning history, `TCHFT*.DAT` |
 
-### The patch
+PowerShell, makes `zhuyin_dicts.zip` on the Desktop (not tested):
 
-Same-length overwrite: put the char IDs of 哪些 into entry 80826. No offsets or IDs move.
-2 bytes change (offset 221508: `E0 98` to `EA 42`), ㄋㄚˋ 那些 stays.
+```powershell
+$out = "$env:TEMP\zhuyin_dicts"
+New-Item -ItemType Directory -Force "$out\system", "$out\user" | Out-Null
+Copy-Item C:\Windows\IME\IMETC\DICTS\*.IMD "$out\system"
+$user = "$env:APPDATA\Microsoft\IME\15.0\IMETC"
+Copy-Item "$user\TC*.UPT", "$user\TC*.DAT", "$user\TC*.IMD" "$out\user"
+Compress-Archive -Force "$out\*" "$([Environment]::GetFolderPath('Desktop'))\zhuyin_dicts.zip"
+```
+
+The `user\` files hold your own typing history, and the system files are Microsoft's: keep both out of this repo.
 
 ## Method for other words
 
-1. Zip `DICTS\*.IMD` and analyze a copy
+1. Copy the files above and analyze a copy
 2. Decode, check common words come out right
 3. Find the word ID for the wanted reading by its neighbours
 4. Patch a copy, confirm only the expected bytes differ, record SHA256
@@ -42,26 +68,6 @@ Same-length overwrite: put the char IDs of 哪些 into entry 80826. No offsets o
 6. Apply, type to test, restore if wrong
 
 IDs, offsets and hashes depend on the lexicon version.
-
-## Make the new lexicon
-
-<div class="load_as_code_session" data-url="make_patch.py">
-  Loading content...
-</div>
-
-## Apply
-
-Put the patched file, named `IMTCL.IMD`, next to the script (Microsoft's file, not kept in this repo).
-
-1. Admin PowerShell: `.\patch_naxie.ps1`
-2. **Restart** (not shut down)
-3. Run `.\patch_naxie.ps1` again to put permissions back
-
-Restore: same steps with `-Restore`. Original stays at `DICTS\IMTCL.IMD.bak`
-
-<div class="load_as_code_session" data-url="patch_naxie.ps1">
-  Loading content...
-</div>
 
 ## Pitfalls
 
@@ -71,5 +77,3 @@ Restore: same steps with `-Restore`. Original stays at `DICTS\IMTCL.IMD.bak`
 * Rename then copy, don't overwrite in place (WinSxS hard link)
 * Windows Update may restore the lexicon
 * Learning history may override the lexicon (not verified)
-
-<script src="https://posetmage.com/cdn/js/LoadAsCodeSession.js"></script>
