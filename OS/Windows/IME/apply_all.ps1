@@ -1,11 +1,12 @@
 ﻿# 微軟注音: 一次換掉 manifest.json 列出的詞庫(套用前的檔留成 *.IMD.bak_all)。重新啟動時換檔。
-# 用法(系統管理員 PowerShell): .\apply_all.ps1            套用
-#                              .\apply_all.ps1 -Restore   還原
-# 重開機後再執行一次(同樣的指令)把權限設回去。
-param([switch]$Restore)
+# 用法: 雙擊 apply.bat 套用，雙擊 restore.bat 還原。重開機後權限會自動設回去。
+param([switch]$Restore, [switch]$Finish)   # -Finish: 開機工作用，只收尾
 $ErrorActionPreference = 'Stop'
 $dir     = 'C:\Windows\IME\IMETC\DICTS'
-$state   = Join-Path $PSScriptRoot 'all_acl.json'   # 原權限暫存
+# 放在只有管理員能寫的位置: 開機工作用 SYSTEM 執行裡面的腳本
+$work    = "$env:SystemRoot\IMEPatch"
+$state   = "$work\all_acl.json"   # 原權限暫存
+$task    = 'IMEPatchFinish'
 $targets = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 function Sha($p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
 function Run($exe, [string[]]$a) { & $exe @a | Out-Null; if ($LASTEXITCODE -ne 0) { throw "$exe $a 失敗 ($LASTEXITCODE)" } }
@@ -68,7 +69,7 @@ function Get-Todo {
         else          { $src = Join-Path $PSScriptRoot "$($t.name).IMD"; $want = $t.new; $from = $t.old }
         $cur = Sha $file
         if ($cur -eq $want) { continue }
-        if ($cur -ne $from) { throw "$($t.name).IMD 跟預期的版本不同，全部不改。hash=$cur" }
+        if ($cur -ne $from -and $t.previous -notcontains $cur) { throw "$($t.name).IMD 跟預期的版本不同，全部不改。hash=$cur" }
         @{ name = $t.name; file = $file; src = $src; want = $want; old = $t.old }
     }
 }
@@ -116,28 +117,62 @@ function Register-Swap($x) {
     }
 }
 
+function Register-Finish {
+    New-Item -ItemType Directory -Force $work | Out-Null
+    foreach ($name in 'apply_all.ps1', 'manifest.json') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) "$work\$name" -Force }
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$work\apply_all.ps1`" -Finish"
+    Register-ScheduledTask -TaskName $task -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+}
+
+function Remove-Finish {
+    if (Test-Path -LiteralPath $state) { return }   # 權限還沒設回去，下次開機再試
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+}
+
+# 舊版腳本把原權限記在自己旁邊，搬過來沿用
+function Import-OldState {
+    $old = Join-Path $PSScriptRoot 'all_acl.json'
+    if ($PSScriptRoot -eq $work -or -not (Test-Path -LiteralPath $old)) { return }
+    New-Item -ItemType Directory -Force $work | Out-Null
+    if (Test-Path -LiteralPath $state) { Remove-Item -LiteralPath $old } else { Move-Item -LiteralPath $old $state }
+}
+
+function Request-Restart {
+    if ((Read-Host '現在重新啟動嗎? (Y/N)') -eq 'y') { Restart-Computer } else { '請稍後從「開始 > 電源 > 重新啟動」(不是關機)。' }
+}
+
 function Main {
+    if ($Finish) {
+        try { Repair-Missing; Restore-Perm } finally { Remove-Finish }
+        return
+    }
     Assert-Ready
+    Import-OldState
     Repair-Missing
     $todo = @(Get-Todo)
     if ($todo.Count -eq 0) {
         Restore-Perm
+        Remove-Finish
         if ($Restore) { '完成: 已回到套用前的詞庫。' } else { '完成: 目前是新詞庫。請打字測試。' }
         return
     }
-    if (Test-Scheduled $todo) { '已經排程好了，請按「重新啟動」。'; return }
+    if (Test-Scheduled $todo) { '已經排程好了。'; Request-Restart; return }
     Assert-Sources $todo
+    New-Item -ItemType Directory -Force $work | Out-Null
     Save-Perm
     Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool MoveFileEx(string from, string to, int flags);'
     try {
+        Register-Finish
         Grant $dir
         foreach ($x in $todo) { Copy-Staged $x }     # 全部準備好才排程
         foreach ($x in $todo) { Register-Swap $x }
     } catch {
         Restore-Perm
+        Remove-Finish
         throw
     }
-    '排程好了。請按「開始 > 電源 > 重新啟動」(不是關機)。開機後再執行一次同一個指令。'
+    '排程好了。'
+    Request-Restart
 }
 
 Main

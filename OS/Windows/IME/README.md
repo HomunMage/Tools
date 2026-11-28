@@ -16,10 +16,10 @@ No other IME installed.
 For a PC that already has the [哪些 patch](naxie/). Not tested on Windows.
 
 1. `python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>` fills `.tmp/` with every other change
-2. Copy `.tmp/` to Windows, in admin PowerShell run `.\apply_all.ps1`
-3. **Restart**, then run it again
+2. Copy `.tmp/` to Windows, double-click `apply.bat`
+3. Press Y to **restart**. Permissions are put back at startup (task `IMEPatchFinish`)
 
-Restore: same steps with `-Restore`, back to the 哪些-only state. To add a word, add a folder with a `words.json`.
+Restore: double-click `restore.bat`, back to the 哪些-only state. To add a word, add a folder with a `words.json`.
 
 ## How it works
 
@@ -71,6 +71,7 @@ IDs, offsets and hashes depend on the lexicon version.
 
 ## Pitfalls
 
+* A char ID means char **and** reading: write the ID with the same reading, or the word changes pronunciation (this broke 角色 once)
 * Multi-line paste into PowerShell may join into one line: use a script file
 * Browsers, editors, terminals keep the lexicon open, stopping IME processes is not enough: swap at reboot with `MoveFileEx`
 * Set owner back to TrustedInstaller before restoring the DACL

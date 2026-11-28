@@ -9,6 +9,9 @@ sys.dont_write_bytecode = True
 from make_patch_jiao import lower_score
 
 CHAR_TABLE, CHAR_COUNT, FIRST_CHAR_ID = 0x9AEF0, 38202, 0x1900
+READING_OF_CHAR_ID = 0xAD968  # u16 per char ID
+# Earlier builds that may be installed: apply_all.ps1 replaces them directly
+PREVIOUS = {'IMTCL': ['80C51307794DEB815AA14E42F330D9339CC6F16FCEE95CE78FD37840E0CCF2D2']}
 
 
 def read(path):
@@ -28,6 +31,12 @@ def sha256(content):
 def load_chars(phonetic):
     """Characters in char ID order, from IMTCPH.IMD."""
     return [chr(c) for c in struct.unpack_from('<%dH' % CHAR_COUNT, phonetic, CHAR_TABLE)]
+
+
+def load_char_ids(phonetic, chars):
+    """A char ID is a (char, reading) pair: {(char, reading): ID}"""
+    readings = struct.unpack_from('<%dH' % CHAR_COUNT, phonetic, READING_OF_CHAR_ID)
+    return {(c, r): FIRST_CHAR_ID + i for i, (c, r) in enumerate(zip(chars, readings))}, readings
 
 
 def iter_words(lexicon, chars):
@@ -59,7 +68,7 @@ def matches(rule, word):
 def patch_words(lexicon, phonetic, rules):
     """Return a patched copy of IMTCL.IMD."""
     chars = load_chars(phonetic)
-    char_ids = {c: FIRST_CHAR_ID + i for i, c in enumerate(chars)}
+    char_ids, readings = load_char_ids(phonetic, chars)
     new = bytearray(lexicon)
     used = set()
     for offset, word in iter_words(lexicon, chars):
@@ -69,7 +78,13 @@ def patch_words(lexicon, phonetic, rules):
                 fixed = fixed.replace(rule['from'], rule['to'])
                 used.add(k)
         if fixed != word:
-            struct.pack_into('<%dH' % len(fixed), new, offset, *(char_ids[c] for c in fixed))
+            for pos, (a, b) in enumerate(zip(word, fixed)):
+                if a == b:
+                    continue          # unchanged chars keep their ID
+                at = offset + 2 * pos
+                reading = readings[struct.unpack_from('<H', lexicon, at)[0] - FIRST_CHAR_ID]
+                assert (b, reading) in char_ids, f'{word}: {b} has no ID with the reading of {a}'
+                struct.pack_into('<H', new, at, char_ids[b, reading])
             print(word, '->', fixed)
     assert len(used) == len(rules), 'a rule matched nothing: wrong or already patched lexicon'
     return bytes(new)
@@ -81,10 +96,11 @@ def write_package(patches):
     manifest = []
     for name, (old, new) in patches.items():
         write(os.path.join(OUT, name + '.IMD'), new)
-        manifest.append({'name': name, 'old': sha256(old), 'new': sha256(new)})
+        manifest.append({'name': name, 'old': sha256(old), 'new': sha256(new), 'previous': PREVIOUS.get(name, [])})
     with open(os.path.join(OUT, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=1)
-    shutil.copy(os.path.join(HERE, 'apply_all.ps1'), OUT)
+    for name in ('apply_all.ps1', 'apply.bat', 'restore.bat'):
+        shutil.copy(os.path.join(HERE, name), OUT)
 
 
 def main(folder):
