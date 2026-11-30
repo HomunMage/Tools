@@ -1,15 +1,20 @@
 # Usage: python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>
-# Merges every */words.json (IMTCL) and the jiao change (IMTCT) into .tmp/
+# Merges every */words.json (IMTCL) and the jiao change (IMTCT) into two packages:
+#   .tmp/      for a PC that already has the 哪些 patch
+#   .tmp.new/  for a new PC with Microsoft's original lexicons (includes 哪些)
 import glob, hashlib, json, os, shutil, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '.tmp')
+OUT_NEW = os.path.join(HERE, '.tmp.new')
 sys.path.insert(0, os.path.join(HERE, 'jiao'))
 sys.dont_write_bytecode = True
 from make_patch_jiao import lower_score
 
 CHAR_TABLE, CHAR_COUNT, FIRST_CHAR_ID = 0x9AEF0, 38202, 0x1900
 READING_OF_CHAR_ID = 0xAD968  # u16 per char ID
+# Microsoft's IMTCL.IMD before the 哪些 patch (shaOld in naxie/patch_naxie.ps1)
+ORIGINAL_IMTCL = '22DCDC3B4576E50CC825ACC03E5C956904842F9E6FE75526F2032925E25E1AF0'
 # Earlier builds that may be installed: apply_all.ps1 replaces them directly
 PREVIOUS = {'IMTCL': ['80C51307794DEB815AA14E42F330D9339CC6F16FCEE95CE78FD37840E0CCF2D2']}
 
@@ -90,26 +95,38 @@ def patch_words(lexicon, phonetic, rules):
     return bytes(new)
 
 
-def write_package(patches):
-    """patches: {name: (old content, new content)}"""
-    os.makedirs(OUT, exist_ok=True)
+def write_package(out, patches, installed={}, previous={}):
+    """patches: {name: (input content, new content)}
+    installed: {name: hash expected on the PC}, if it is not the input"""
+    os.makedirs(out, exist_ok=True)
     manifest = []
     for name, (old, new) in patches.items():
-        write(os.path.join(OUT, name + '.IMD'), new)
-        manifest.append({'name': name, 'old': sha256(old), 'new': sha256(new), 'previous': PREVIOUS.get(name, [])})
-    with open(os.path.join(OUT, 'manifest.json'), 'w') as f:
+        write(os.path.join(out, name + '.IMD'), new)
+        manifest.append({'name': name, 'old': installed.get(name) or sha256(old), 'new': sha256(new),
+                         'previous': previous.get(name, [])})
+    with open(os.path.join(out, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=1)
-    for name in ('apply_all.ps1', 'apply.bat', 'restore.bat'):
-        shutil.copy(os.path.join(HERE, name), OUT)
+    for name in ('apply_all.ps1', 'apply.bat', 'restore.bat', 'check.bat', 'fix_learning.bat'):
+        shutil.copy(os.path.join(HERE, name), out)
+    # these two run standalone: their data is written inside
+    embed = {'@MANIFEST@': json.dumps(manifest), '@RULES@': json.dumps(load_rules(), ensure_ascii=False)}
+    for name in ('check.ps1', 'fix_learning.ps1'):
+        script = read(os.path.join(HERE, name)).decode('utf-8')
+        for mark, value in embed.items():
+            assert "'" not in value
+            script = script.replace(mark, value)
+        write(os.path.join(out, name), script.encode('utf-8'))
 
 
 def main(folder):
     lexicon, lm, phonetic = (read(os.path.join(folder, n)) for n in ('IMTCL.IMD', 'IMTCT.IMD', 'IMTCPH.IMD'))
-    write_package({
+    patches = {
         'IMTCL': (lexicon, patch_words(lexicon, phonetic, load_rules())),
         'IMTCT': (lm, lower_score(lm, phonetic)),
-    })
-    print('written to', OUT)
+    }
+    write_package(OUT, patches, previous=PREVIOUS)
+    write_package(OUT_NEW, patches, installed={'IMTCL': ORIGINAL_IMTCL})
+    print('written to', OUT, 'and', OUT_NEW)
 
 
 if __name__ == '__main__':

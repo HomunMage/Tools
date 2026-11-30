@@ -1,4 +1,5 @@
 .tmp
+.tmp.new
 .vs
 
 _tmp/

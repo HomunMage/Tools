@@ -13,13 +13,22 @@ No other IME installed.
 
 ## Build and apply all together
 
-For a PC that already has the [哪些 patch](naxie/). Not tested on Windows.
+1. `python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>` makes two packages
 
-1. `python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>` fills `.tmp/` with every other change
-2. Copy `.tmp/` to Windows, double-click `apply.bat`
+| Package | For | `restore.bat` goes back to |
+|---|---|---|
+| `.tmp.new/` | a new PC with Microsoft's original lexicons, 哪些 included | original |
+| `.tmp/` | a PC that already has the [哪些 patch](naxie/) | 哪些 only |
+
+2. Copy the whole folder to Windows, wait for the copy to finish, double-click `apply.bat`
 3. Press Y to **restart**. Permissions are put back at startup (task `IMEPatchFinish`)
 
-Restore: double-click `restore.bat`, back to the 哪些-only state. To add a word, add a folder with a `words.json`.
+Both packages were applied on Windows. A different lexicon version is refused and nothing changes.
+
+* `check.bat`: read-only checklist per word, also saved as `check.txt`
+* `fix_learning.bat` (not as administrator, not tested): if `check.bat` lists learned phrases, rewrites them. Auto-learning stays on. Sign out and in afterwards
+
+To add a word, add a folder with a `words.json`.
 
 ## How it works
 
@@ -77,4 +86,5 @@ IDs, offsets and hashes depend on the lexicon version.
 * Set owner back to TrustedInstaller before restoring the DACL
 * Rename then copy, don't overwrite in place (WinSxS hard link)
 * Windows Update may restore the lexicon
-* Learning history may override the lexicon (not verified)
+* "File in use" on a package file: still copying, syncing or being scanned. Wait, then run again
+* Learned phrases (`TCHFTL.DAT`) keep old spellings such as 是甚麼: `fix_learning.bat` rewrites only the words in `*/words.json` (not tested)
