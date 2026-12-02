@@ -1,5 +1,5 @@
 # Usage: python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>
-# Merges every */words.json (IMTCL) and the jiao change (IMTCT) into two packages:
+# Merges every */words.json (IMTCL) and */scores.json (IMTCT) into two packages:
 #   .tmp/      for a PC that already has the 哪些 patch
 #   .tmp.new/  for a new PC with Microsoft's original lexicons (includes 哪些)
 import glob, hashlib, json, os, shutil, struct, sys
@@ -7,16 +7,18 @@ import glob, hashlib, json, os, shutil, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '.tmp')
 OUT_NEW = os.path.join(HERE, '.tmp.new')
-sys.path.insert(0, os.path.join(HERE, 'jiao'))
 sys.dont_write_bytecode = True
-from make_patch_jiao import lower_score
 
 CHAR_TABLE, CHAR_COUNT, FIRST_CHAR_ID = 0x9AEF0, 38202, 0x1900
 READING_OF_CHAR_ID = 0xAD968  # u16 per char ID
+READING_OF_WORD_ID = 697794   # u16 per word ID, in IMTCPH.IMD
 # Microsoft's IMTCL.IMD before the 哪些 patch (shaOld in naxie/patch_naxie.ps1)
 ORIGINAL_IMTCL = '22DCDC3B4576E50CC825ACC03E5C956904842F9E6FE75526F2032925E25E1AF0'
 # Earlier builds that may be installed: apply_all.ps1 replaces them directly
-PREVIOUS = {'IMTCL': ['80C51307794DEB815AA14E42F330D9339CC6F16FCEE95CE78FD37840E0CCF2D2']}
+PREVIOUS = {
+    'IMTCL': ['80C51307794DEB815AA14E42F330D9339CC6F16FCEE95CE78FD37840E0CCF2D2'],
+    'IMTCT': ['F20107B14A3FE801A55CB3418937B6BDCFF9CE9B6F1BFE8EC4CEC7A9A5C2A4B6'],  # only 教 lowered
+}
 
 
 def read(path):
@@ -56,14 +58,23 @@ def iter_words(lexicon, chars):
             yield offset, ''.join(chars[c - FIRST_CHAR_ID] if 0 <= c - FIRST_CHAR_ID < len(chars) else '?' for c in ids)
 
 
-def load_rules():
+def load_json(name):
     rules = []
-    for path in sorted(glob.glob(os.path.join(HERE, '*', 'words.json'))):
+    for path in sorted(glob.glob(os.path.join(HERE, '*', name))):
         with open(path, encoding='utf-8') as f:
-            rule = json.load(f)
-        assert len(rule['from']) == len(rule['to']), 'length must match: ' + path
-        rules.append(rule)
+            rules.append(json.load(f))
     return rules
+
+
+def load_rules():
+    rules = load_json('words.json')
+    for rule in rules:
+        assert len(rule['from']) == len(rule['to']), 'length must match: ' + rule['from']
+    return rules
+
+
+def load_scores():
+    return load_json('scores.json')
 
 
 def matches(rule, word):
@@ -95,6 +106,38 @@ def patch_words(lexicon, phonetic, rules):
     return bytes(new)
 
 
+def single_word_ids(lexicon, phonetic):
+    """{(char, reading): word ID} for single chars. Word IDs follow the single-char group of IMTCL.IMD."""
+    chars = load_chars(phonetic)
+    _, readings = load_char_ids(phonetic, chars)
+    n = struct.unpack_from('<I', lexicon, 0x28)[0]
+    first_id = struct.unpack_from('<I', lexicon, 0x80 + 4 * (n + 1))[0]
+    data = 0x80 + 8 * (n + 1)
+    ids = {}
+    for k, char_id in enumerate(struct.unpack_from('<%dH' % CHAR_COUNT, lexicon, data)):
+        i = char_id - FIRST_CHAR_ID
+        word_id = first_id - 1 + k
+        if struct.unpack_from('<H', phonetic, READING_OF_WORD_ID + 2 * word_id)[0] == readings[i]:
+            ids[chars[i], readings[i]] = word_id
+    return ids
+
+
+def patch_scores(lm, lexicon, phonetic, rules):
+    """Return a patched copy of IMTCT.IMD: set the score byte of single chars.
+    The unigram table has 8 bytes per word ID; the low byte is the score (inferred, 教 worked)."""
+    ids = single_word_ids(lexicon, phonetic)
+    table = struct.unpack_from('<I', lm, 0x24)[0]
+    new = bytearray(lm)
+    for rule in rules:
+        key = rule['char'], int(rule['code'], 16)
+        assert key in ids, '%s %s is not in this lexicon version' % (rule['char'], rule['reading'])
+        pos = table + 8 * ids[key]
+        assert lm[pos] == rule['was'], 'unexpected score of %s: different lexicon version' % rule['char']
+        new[pos] = rule['score']
+        print(rule['char'], rule['reading'], 'word ID', ids[key], hex(rule['was']), '->', hex(rule['score']))
+    return bytes(new)
+
+
 def write_package(out, patches, installed={}, previous={}):
     """patches: {name: (input content, new content)}
     installed: {name: hash expected on the PC}, if it is not the input"""
@@ -106,11 +149,13 @@ def write_package(out, patches, installed={}, previous={}):
                          'previous': previous.get(name, [])})
     with open(os.path.join(out, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=1)
-    for name in ('apply_all.ps1', 'apply.bat', 'restore.bat', 'check.bat', 'fix_learning.bat'):
+    for name in ('apply_all.ps1', 'learning.ps1', 'apply.bat', 'restore.bat', 'check.bat', 'clean_learning.ps1', 'clean_learning.bat'):
         shutil.copy(os.path.join(HERE, name), out)
-    # these two run standalone: their data is written inside
+    with open(os.path.join(out, 'rules.json'), 'w', encoding='utf-8') as f:
+        json.dump(load_rules(), f, ensure_ascii=False, indent=1)
+    # check.ps1 runs standalone: its data is written inside
     embed = {'@MANIFEST@': json.dumps(manifest), '@RULES@': json.dumps(load_rules(), ensure_ascii=False)}
-    for name in ('check.ps1', 'fix_learning.ps1'):
+    for name in ('check.ps1',):
         script = read(os.path.join(HERE, name)).decode('utf-8')
         for mark, value in embed.items():
             assert "'" not in value
@@ -122,10 +167,10 @@ def main(folder):
     lexicon, lm, phonetic = (read(os.path.join(folder, n)) for n in ('IMTCL.IMD', 'IMTCT.IMD', 'IMTCPH.IMD'))
     patches = {
         'IMTCL': (lexicon, patch_words(lexicon, phonetic, load_rules())),
-        'IMTCT': (lm, lower_score(lm, phonetic)),
+        'IMTCT': (lm, patch_scores(lm, lexicon, phonetic, load_scores())),
     }
     write_package(OUT, patches, previous=PREVIOUS)
-    write_package(OUT_NEW, patches, installed={'IMTCL': ORIGINAL_IMTCL})
+    write_package(OUT_NEW, patches, installed={'IMTCL': ORIGINAL_IMTCL}, previous=PREVIOUS)
     print('written to', OUT, 'and', OUT_NEW)
 
 

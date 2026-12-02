@@ -1,4 +1,4 @@
-﻿# 微軟注音: 一次換掉 manifest.json 列出的詞庫(套用前的檔留成 *.IMD.bak_all)。重新啟動時換檔。
+﻿# 微軟注音: 一次換掉 manifest.json 列出的詞庫(套用前的檔留成 *.IMD.bak_all)。重新啟動時換檔，並清掉學習紀錄裡 rules.json 列的舊詞。
 # 用法: 雙擊 apply.bat 套用，雙擊 restore.bat 還原。重開機後權限會自動設回去。
 param([switch]$Restore, [switch]$Finish)   # -Finish: 開機工作用，只收尾
 $ErrorActionPreference = 'Stop'
@@ -7,6 +7,8 @@ $dir     = 'C:\Windows\IME\IMETC\DICTS'
 $work    = "$env:SystemRoot\IMEPatch"
 $state   = "$work\all_acl.json"   # 原權限暫存
 $task    = 'IMEPatchFinish'
+# 學習紀錄的清理另外放，clean_learning.bat 也用
+. (Join-Path $PSScriptRoot 'learning.ps1')
 $targets = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 function Sha($p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
 function Run($exe, [string[]]$a) { & $exe @a | Out-Null; if ($LASTEXITCODE -ne 0) { throw "$exe $a 失敗 ($LASTEXITCODE)" } }
@@ -119,7 +121,7 @@ function Register-Swap($x) {
 
 function Register-Finish {
     New-Item -ItemType Directory -Force $work | Out-Null
-    foreach ($name in 'apply_all.ps1', 'manifest.json') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) "$work\$name" -Force }
+    foreach ($name in 'apply_all.ps1', 'manifest.json', 'rules.json', 'learning.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) "$work\$name" -Force }
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$work\apply_all.ps1`" -Finish"
     Register-ScheduledTask -TaskName $task -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
 }
@@ -143,7 +145,7 @@ function Request-Restart {
 
 function Main {
     if ($Finish) {
-        try { Repair-Missing; Restore-Perm } finally { Remove-Finish }
+        try { Clear-Learning; Repair-Missing; Restore-Perm } finally { Remove-Finish }
         return
     }
     Assert-Ready
@@ -152,6 +154,12 @@ function Main {
     $todo = @(Get-Todo)
     if ($todo.Count -eq 0) {
         Restore-Perm
+        if (-not $Restore) {   # 詞庫已是新的。輸入法關閉時會把記憶體裡的舊詞寫回學習紀錄，所以開機時再清一次
+            Register-Finish
+            '重新啟動時再清一次學習紀錄裡的舊詞。'
+            Request-Restart
+            return
+        }
         Remove-Finish
         if ($Restore) { '完成: 已回到套用前的詞庫。' } else { '完成: 目前是新詞庫。請打字測試。' }
         return

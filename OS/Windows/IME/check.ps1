@@ -51,6 +51,19 @@ function Get-FileStatus {
     }
 }
 
+# 學習紀錄為什麼沒清掉: 看檔案時間、開機清理的工作、Edge 開了多久
+function Get-Diagnosis {
+    '== 診斷'
+    "上次開機: $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime)"
+    foreach ($f in Get-ChildItem -LiteralPath $user -File | Sort-Object LastWriteTime) { "$($f.LastWriteTime)  $($f.Length)  $($f.Name)" }
+    $task = Get-ScheduledTask -TaskName 'IMEPatchFinish' -ErrorAction SilentlyContinue
+    if ($task) { "開機清理工作: 還在 ($($task.State))，代表開機時沒跑完" } else { '開機清理工作: 不在(跑完了，或從沒建立)' }
+    $work = "$env:SystemRoot\IMEPatch"
+    if (Test-Path -LiteralPath $work) { Get-ChildItem -LiteralPath $work | ForEach-Object { "$work\$($_.Name)  $($_.LastWriteTime)" } } else { "$work 不存在" }
+    $edge = @(Get-Process msedge -ErrorAction SilentlyContinue)
+    if ($edge) { "Edge 執行中: $($edge.Count) 個處理序，最早開始於 $(($edge | Sort-Object StartTime | Select-Object -First 1).StartTime)" } else { 'Edge 沒有在執行' }
+}
+
 function Get-Checklist {
     "檢查時間: $(Get-Date)"
     ''
@@ -75,6 +88,8 @@ function Get-Checklist {
         }
         if (-not $found) { '[OK] 學習紀錄(文字部分)沒有' }
     }
+    ''
+    Get-Diagnosis
     ''
     '沒檢查到的: TCLRN.IMD、IMTCV.IMD、實際打字結果'
 }

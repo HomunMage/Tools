@@ -6,10 +6,10 @@ No other IME installed.
 |---|---|---|
 | `ㄋㄚˇㄒㄧㄝ` gives 哪些, not 那些 | [naxie](naxie/) | `IMTCL.IMD` |
 | Single `ㄐㄧㄠˋ` ranks 教 low | [jiao](jiao/) | `IMTCT.IMD` |
-| 什麼 instead of 甚麼 | [shenme](shenme/) | `IMTCL.IMD` |
+| 什麼 instead of 甚麼; single `ㄕㄣˊ` ranks 甚 low | [shenme](shenme/) | `IMTCL.IMD`, `IMTCT.IMD` |
 | 角色 instead of 腳色 | [jiaose](jiaose/) | `IMTCL.IMD` |
 | 一起 instead of 憶起 | [yiqi](yiqi/) | `IMTCL.IMD` |
-| 一樣 instead of 依樣 | [yiyang](yiyang/) | `IMTCL.IMD` |
+| 一樣 instead of 依樣; single `ㄧ` ranks 一 above 依 | [yiyang](yiyang/) | `IMTCL.IMD`, `IMTCT.IMD` |
 
 ## Build and apply all together
 
@@ -23,12 +23,13 @@ No other IME installed.
 2. Copy the whole folder to Windows, wait for the copy to finish, double-click `apply.bat`
 3. Press Y to **restart**. Permissions are put back at startup (task `IMEPatchFinish`)
 
-Both packages were applied on Windows. A different lexicon version is refused and nothing changes.
+`.tmp.new/` and `.tmp/` were applied on Windows, and 叫 now ranks before 教. 甚 / 一 scores and the startup cleanup of learned phrases are not confirmed yet. A different lexicon version is refused and nothing changes.
 
-* `check.bat`: read-only checklist per word, also saved as `check.txt`
-* `fix_learning.bat` (not as administrator, not tested): if `check.bat` lists learned phrases, rewrites them. Auto-learning stays on. Sign out and in afterwards
+* `check.bat`: read-only checklist per word, also saved as `check.txt`, with a diagnosis section (file times, the startup task)
+* Learned phrases (`TCHFT*.DAT`) with the old spellings are rewritten at startup, before sign-in (rules: `rules.json`). Auto-learning stays on
+* `clean_learning.bat` (no restart, not as administrator): force-closes every program using the IME (Edge too), then rewrites the learned phrases. A running IME writes its old memory back, so it must not be running
 
-To add a word, add a folder with a `words.json`.
+To add a word, add a folder with a `words.json` (replace a word in `IMTCL.IMD`) and/or a `scores.json` (set the score byte of a single char in `IMTCT.IMD`).
 
 ## How it works
 
@@ -36,7 +37,7 @@ Lexicons are in `C:\Windows\IME\IMETC\DICTS\`
 
 * `IMTCL.IMD`: word list (`IMEWDLEX`)
 * `IMTCPH.IMD`: holds the char ID to Unicode table, at `0x9AEF0`
-* `IMTCT.IMD`: language model keyed by word ID (inferred: same vocabulary count)
+* `IMTCT.IMD`: language model keyed by word ID (inferred: same vocabulary count). The IME also joins single chars (甚 + 麼, 依 + 樣), ranked by the score byte here
 
 Words are not stored as Big5 / UTF-16 strings, so searching the text does not find them.
 
@@ -54,7 +55,7 @@ Words are not stored as Big5 / UTF-16 strings, so searching the text does not fi
 | `C:\Windows\IME\IMETC\DICTS\` | `system\` | `*.IMD`: `IMTCL` word list, `IMTCPH` char table, `IMTCT` language model |
 | `%APPDATA%\Microsoft\IME\15.0\IMETC\` | `user\` | `TCEUDP.UPT` user phrases, `TCLRN.IMD` learning history, `TCHFT*.DAT` |
 
-PowerShell, makes `zhuyin_dicts.zip` on the Desktop (not tested):
+PowerShell: `cd` into the package folder (the `.tmp` you copied to Windows) first. It makes `zhuyin_dicts.zip` there, nothing on the Desktop:
 
 ```powershell
 $out = "$env:TEMP\zhuyin_dicts"
@@ -62,7 +63,7 @@ New-Item -ItemType Directory -Force "$out\system", "$out\user" | Out-Null
 Copy-Item C:\Windows\IME\IMETC\DICTS\*.IMD "$out\system"
 $user = "$env:APPDATA\Microsoft\IME\15.0\IMETC"
 Copy-Item "$user\TC*.UPT", "$user\TC*.DAT", "$user\TC*.IMD" "$out\user"
-Compress-Archive -Force "$out\*" "$([Environment]::GetFolderPath('Desktop'))\zhuyin_dicts.zip"
+Compress-Archive -Force "$out\*" "$PWD\zhuyin_dicts.zip"
 ```
 
 The `user\` files hold your own typing history, and the system files are Microsoft's: keep both out of this repo.
@@ -87,4 +88,4 @@ IDs, offsets and hashes depend on the lexicon version.
 * Rename then copy, don't overwrite in place (WinSxS hard link)
 * Windows Update may restore the lexicon
 * "File in use" on a package file: still copying, syncing or being scanned. Wait, then run again
-* Learned phrases (`TCHFTL.DAT`) keep old spellings such as 是甚麼: `fix_learning.bat` rewrites only the words in `*/words.json` (not tested)
+* Learned phrases (`TCHFTL.DAT`) keep old spellings such as 是甚麼: the IME writes its in-memory copy back, so edit them only before sign-in (`apply_all.ps1` does at startup). Not tested
