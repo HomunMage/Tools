@@ -2,34 +2,35 @@
 
 No other IME installed.
 
-| Change | Folder | Lexicon |
+| Change | Rule (`rules.jsonl`) | Lexicon |
 |---|---|---|
-| `ㄋㄚˇㄒㄧㄝ` gives 哪些, not 那些 | [naxie](naxie/) | `IMTCL.IMD` |
-| Single `ㄐㄧㄠˋ` ranks 教 low | [jiao](jiao/) | `IMTCT.IMD` |
-| 什麼 instead of 甚麼; single `ㄕㄣˊ` ranks 甚 low | [shenme](shenme/) | `IMTCL.IMD`, `IMTCT.IMD` |
-| 角色 instead of 腳色 | [jiaose](jiaose/) | `IMTCL.IMD` |
-| 一起 instead of 憶起 | [yiqi](yiqi/) | `IMTCL.IMD` |
-| 一樣 instead of 依樣; single `ㄧ` ranks 一 above 依 | [yiyang](yiyang/) | `IMTCL.IMD`, `IMTCT.IMD` |
+| `ㄋㄚˇㄒㄧㄝ` gives 哪些, not 那些 | [naxie/](naxie/) (own script, done first) | `IMTCL.IMD` |
+| Single `ㄐㄧㄠˋ` ranks 教 low | `jiao` (score) | `IMTCT.IMD` |
+| 什麼 instead of 甚麼; single `ㄕㄣˊ` ranks 甚 low | `shenme` (word, score) | `IMTCL.IMD`, `IMTCT.IMD` |
+| 角色 instead of 腳色 | `jiaose` (word) | `IMTCL.IMD` |
+| 一起 instead of 憶起 (回憶起 becomes 回一起) | `yiqi` (word) | `IMTCL.IMD` |
+| 一次 instead of 依次 | `yici` (word) | `IMTCL.IMD` |
+| 一樣 instead of 依樣; single `ㄧ` ranks 一 above 依 | `yiyang` (word, score) | `IMTCL.IMD`, `IMTCT.IMD` |
+
+`rules.jsonl`: one JSON object per line.
+
+* `{"type":"word","from":"依次","to":"一次","match":"whole"}`: overwrites every word equal to (`whole`) or containing (`contains`) `from` with `to`, same length. Only the changed chars get new IDs, with the same reading. The old spelling is also cleaned from learned phrases
+* `{"type":"score","char":"教","code":"0x62F0","was":232,"score":16}`: sets the score byte of a single char in `IMTCT.IMD`. `code` = reading (`initial<<11 | medial<<9 | final<<5 | tone<<2`, `ㄐㄧㄠˋ` = `62F0`), `was` = byte expected (another lexicon version is refused). 叫 is `F6`, 教 was `E8`, now `10`. The byte can't go below 0, so for 依 vs 一 (both `00`) 一 is raised
+* `name` and `reading` are only labels
 
 ## Build and apply all together
 
-1. `python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>` makes two packages
-
-| Package | For | `restore.bat` goes back to |
-|---|---|---|
-| `.tmp.new/` | a new PC with Microsoft's original lexicons, 哪些 included | original |
-| `.tmp/` | a PC that already has the [哪些 patch](naxie/) | 哪些 only |
-
-2. Copy the whole folder to Windows, wait for the copy to finish, double-click `apply.bat`
+1. `python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>` fills `.tmp/_copy/`
+2. Copy `.tmp/_copy/` to Windows, wait for the copy to finish, double-click `apply.bat`
 3. Press Y to **restart**. Permissions are put back at startup (task `IMEPatchFinish`)
 
-`.tmp.new/` and `.tmp/` were applied on Windows, and 叫 now ranks before 教. 甚 / 一 scores and the startup cleanup of learned phrases are not confirmed yet. A different lexicon version is refused and nothing changes.
+The package was applied on Windows, and 叫 now ranks before 教. It starts from Microsoft's original lexicons (哪些 included); `restore.bat` goes back to them. Earlier builds are upgraded directly. 甚 / 一 scores and the startup cleanup of learned phrases are not confirmed yet. A different lexicon version is refused and nothing changes.
 
 * `check.bat`: read-only checklist per word, also saved as `check.txt`, with a diagnosis section (file times, the startup task)
 * Learned phrases (`TCHFT*.DAT`) with the old spellings are rewritten at startup, before sign-in (rules: `rules.json`). Auto-learning stays on
 * `clean_learning.bat` (no restart, not as administrator): force-closes every program using the IME (Edge too), then rewrites the learned phrases. A running IME writes its old memory back, so it must not be running
 
-To add a word, add a folder with a `words.json` (replace a word in `IMTCL.IMD`) and/or a `scores.json` (set the score byte of a single char in `IMTCT.IMD`).
+To add a word, add a line to `rules.jsonl`.
 
 ## How it works
 

@@ -1,12 +1,10 @@
 # Usage: python3 build.py <folder with IMTCL.IMD (哪些 applied), IMTCT.IMD, IMTCPH.IMD>
-# Merges every */words.json (IMTCL) and */scores.json (IMTCT) into two packages:
-#   .tmp/      for a PC that already has the 哪些 patch
-#   .tmp.new/  for a new PC with Microsoft's original lexicons (includes 哪些)
+# Merges rules.jsonl (words for IMTCL, scores for IMTCT) into .tmp/_copy/
+# Copy that folder to Windows: it starts from Microsoft's original lexicons (哪些 included)
 import glob, hashlib, json, os, shutil, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, '.tmp')
-OUT_NEW = os.path.join(HERE, '.tmp.new')
+OUT = os.path.join(HERE, '.tmp', '_copy')
 sys.dont_write_bytecode = True
 
 CHAR_TABLE, CHAR_COUNT, FIRST_CHAR_ID = 0x9AEF0, 38202, 0x1900
@@ -16,7 +14,9 @@ READING_OF_WORD_ID = 697794   # u16 per word ID, in IMTCPH.IMD
 ORIGINAL_IMTCL = '22DCDC3B4576E50CC825ACC03E5C956904842F9E6FE75526F2032925E25E1AF0'
 # Earlier builds that may be installed: apply_all.ps1 replaces them directly
 PREVIOUS = {
-    'IMTCL': ['80C51307794DEB815AA14E42F330D9339CC6F16FCEE95CE78FD37840E0CCF2D2'],
+    'IMTCL': ['80C51307794DEB815AA14E42F330D9339CC6F16FCEE95CE78FD37840E0CCF2D2',
+              '4F3A69FD7A72B1F3F126531D244B11A4A3380F4C7B856EBE6B3352C4B08E9E1D',
+              'F08AB1A1C4AA53B947C541C13C5A160A7D41A4900F8DE4BE11136787C1413131'],  # earlier builds
     'IMTCT': ['F20107B14A3FE801A55CB3418937B6BDCFF9CE9B6F1BFE8EC4CEC7A9A5C2A4B6'],  # only 教 lowered
 }
 
@@ -58,23 +58,22 @@ def iter_words(lexicon, chars):
             yield offset, ''.join(chars[c - FIRST_CHAR_ID] if 0 <= c - FIRST_CHAR_ID < len(chars) else '?' for c in ids)
 
 
-def load_json(name):
-    rules = []
-    for path in sorted(glob.glob(os.path.join(HERE, '*', name))):
-        with open(path, encoding='utf-8') as f:
-            rules.append(json.load(f))
-    return rules
+def load_jsonl(kind):
+    """Rules of one type from rules.jsonl, one JSON object per line."""
+    with open(os.path.join(HERE, 'rules.jsonl'), encoding='utf-8') as f:
+        rules = [json.loads(line) for line in f if line.strip()]
+    return [rule for rule in rules if rule['type'] == kind]
 
 
 def load_rules():
-    rules = load_json('words.json')
+    rules = load_jsonl('word')
     for rule in rules:
         assert len(rule['from']) == len(rule['to']), 'length must match: ' + rule['from']
     return rules
 
 
 def load_scores():
-    return load_json('scores.json')
+    return load_jsonl('score')
 
 
 def matches(rule, word):
@@ -169,9 +168,8 @@ def main(folder):
         'IMTCL': (lexicon, patch_words(lexicon, phonetic, load_rules())),
         'IMTCT': (lm, patch_scores(lm, lexicon, phonetic, load_scores())),
     }
-    write_package(OUT, patches, previous=PREVIOUS)
-    write_package(OUT_NEW, patches, installed={'IMTCL': ORIGINAL_IMTCL}, previous=PREVIOUS)
-    print('written to', OUT, 'and', OUT_NEW)
+    write_package(OUT, patches, installed={'IMTCL': ORIGINAL_IMTCL}, previous=PREVIOUS)
+    print('written to', OUT)
 
 
 if __name__ == '__main__':
